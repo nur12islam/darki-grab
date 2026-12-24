@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: darki-grab-api
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerContext: ./api
+    dockerfilePath: ./api/Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: APP_KEY
+        sync: false # Set a strong private secret in Render Dashboard
+      - key: ALLOWED_ORIGIN
+        sync: false # Set to your Cloudflare Pages URL, e.g. https://darki-grab.pages.dev
+      - key: MAX_FILE_SIZE_MB
+        value: "500"
+      - key: FILE_TTL_SECONDS
+        value: "900"
+      - key: INFO_RATE_LIMIT
+        value: "20"
+      - key: JOB_RATE_LIMIT
+        value: "10"
+      - key: GLOBAL_RATE_LIMIT
+        value: "120"
