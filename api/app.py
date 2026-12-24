@@ -106,6 +106,10 @@ def is_bot_check_error(message: str) -> bool:
 
 def classify_ytdlp_error(message: str) -> tuple[str, str]:
     lower = message.lower()
+    if "youtube_rate_limited" in lower:
+        return ("YOUTUBE_RATE_LIMITED", "YouTube rate-limited this server (HTTP 429). Please wait before trying again.")
+    if "youtube_forbidden" in lower:
+        return ("YOUTUBE_FORBIDDEN", "YouTube refused this server's request (HTTP 403).")
     if is_bot_check_error(message):
         return (
             "BOT_CHECK",
@@ -248,6 +252,8 @@ def estimate_format_size(fmt: dict[str, Any], duration: float | int | None) -> i
 
 
 class ExtractorLogger:
+    forbidden = False
+
     def debug(self, message: str) -> None:
         pass
 
@@ -266,8 +272,22 @@ class ExtractorLogger:
         )
         logger.warning("YouTube extractor: %s", ", ".join(tags) or "other warning")
 
+        if "http error 429" in message.lower():
+            raise RuntimeError("YOUTUBE_RATE_LIMITED")
+        if "http error 403" in message.lower():
+            self.forbidden = True
+
     def error(self, message: str) -> None:
         self.warning(message)
+
+
+def extract_media(ydl: yt_dlp.YoutubeDL, url: str, *, download: bool):
+    try:
+        return ydl.extract_info(url, download=download)
+    except Exception as exc:
+        if "failed to extract any player response" in str(exc).lower() and ydl.params["logger"].forbidden:
+            raise RuntimeError("YOUTUBE_FORBIDDEN") from exc
+        raise
 
 
 def base_ydl_opts() -> dict[str, Any]:
@@ -771,7 +791,7 @@ class JobManager:
 
     def _download_with_opts(self, job: Job, opts: dict[str, Any]) -> dict[str, Any]:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(job.url, download=False)
+            info = extract_media(ydl, job.url, download=False)
             if not info:
                 raise RuntimeError("Could not read metadata for this link.")
             if info.get("_type") == "playlist" or info.get("entries") is not None:
@@ -782,7 +802,7 @@ class JobManager:
             with self._lock:
                 job.title = info.get("title")
                 job.state = "downloading"
-            return ydl.extract_info(job.url, download=True) or info
+            return extract_media(ydl, job.url, download=True) or info
 
     @staticmethod
     def _locate_output_file(work_dir: Path) -> Path | None:
@@ -879,10 +899,10 @@ def get_info(payload: InfoRequest, request: Request) -> dict[str, Any]:
 
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+            info = extract_media(ydl, url, download=False)
     except Exception as exc:  # noqa: BLE001
         code, friendly = classify_ytdlp_error(str(exc))
-        http_status = 429 if code == "BOT_CHECK" else 400
+        http_status = 429 if code in ("BOT_CHECK", "YOUTUBE_RATE_LIMITED") else 400
         raise HTTPException(
             status_code=http_status,
             detail={"error_code": code, "message": friendly},
