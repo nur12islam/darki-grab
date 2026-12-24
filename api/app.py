@@ -112,6 +112,8 @@ def classify_ytdlp_error(message: str) -> tuple[str, str]:
             "YouTube is showing a bot check for this server's IP address. "
             "Try again later, try a different video, or use a server with a different IP.",
         )
+    if "failed to extract any player response" in lower:
+        return ("PLAYER_RESPONSE", "The server could not read YouTube's player response. Try again later.")
     if any(p in lower for p in LIVE_ERROR_PATTERNS):
         return ("LIVE_NOT_ALLOWED", "Live streams and upcoming premieres are not supported.")
     if "playlist" in lower:
@@ -245,10 +247,34 @@ def estimate_format_size(fmt: dict[str, Any], duration: float | int | None) -> i
     return None
 
 
+class ExtractorLogger:
+    def debug(self, message: str) -> None:
+        pass
+
+    def warning(self, message: str) -> None:
+        # Only log known categories, never the full URL, tokens or headers.
+        if "[youtube" not in message.lower():
+            return
+        tags = re.findall(
+            r"HTTP Error \d{3}|Errno -?\d+|timed out|reset by peer|refused|"
+            r"certificate verify failed|name resolution|network is unreachable|"
+            r"unable to download webpage|player API JSON|failed to parse JSON|"
+            r"sign in|bot check|PO Token|challenge solving|JavaScript runtime|"
+            r"connection aborted|remote end closed|SSL error|transport error|"
+            r"unable to connect|incomplete read|retrying|blocked|redirect loop",
+            message, re.IGNORECASE,
+        )
+        logger.warning("YouTube extractor: %s", ", ".join(tags) or "other warning")
+
+    def error(self, message: str) -> None:
+        self.warning(message)
+
+
 def base_ydl_opts() -> dict[str, Any]:
     opts: dict[str, Any] = {
         "quiet": True,
-        "no_warnings": True,
+        "no_warnings": False,
+        "logger": ExtractorLogger(),
         "noprogress": True,
         "noplaylist": True,
         "allowed_extractors": ["default", "-generic"],
